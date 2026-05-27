@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Confluence Q&A</title>
+  <style>
+    body { font-family: -apple-system, system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    h1 { font-size: 1.4rem; }
+    textarea { width: 100%; height: 80px; padding: 0.6rem; font-size: 1rem; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; }
+    button { margin-top: 0.5rem; padding: 0.5rem 1.2rem; font-size: 1rem; background: #0052cc; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+    button:disabled { background: #999; cursor: wait; }
+    #answer { white-space: pre-wrap; margin-top: 1.5rem; padding: 1rem; background: #f4f5f7; border-radius: 4px; min-height: 1rem; }
+    .sources { margin-top: 1rem; }
+    .sources h3 { font-size: 0.95rem; margin-bottom: 0.3rem; }
+    .sources ul { margin: 0; padding-left: 1.2rem; }
+    .error { color: #b00; }
+    .muted { color: #666; font-style: italic; }
+  </style>
+</head>
+<body>
+  <h1>Ask the Confluence workspace</h1>
+  <form id="form">
+    <textarea id="question" placeholder="What's our on-call rotation policy?"></textarea>
+    <button type="submit" id="submit">Ask</button>
+  </form>
+  <div id="answer" class="muted">Your answer will appear here.</div>
+  <div class="sources" id="sources-block" style="display:none">
+    <h3>Sources</h3>
+    <ul id="sources"></ul>
+  </div>
+
+  <script>
+    const form = document.getElementById('form');
+    const button = document.getElementById('submit');
+    const answerEl = document.getElementById('answer');
+    const sourcesBlock = document.getElementById('sources-block');
+    const sourcesList = document.getElementById('sources');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const question = document.getElementById('question').value.trim();
+      if (!question) return;
+
+      button.disabled = true;
+      answerEl.className = 'muted';
+      answerEl.textContent = 'Thinking…';
+      sourcesBlock.style.display = 'none';
+      sourcesList.innerHTML = '';
+
+      try {
+        const resp = await fetch('/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          answerEl.className = 'error';
+          answerEl.textContent = 'Error: ' + (data.error || resp.statusText);
+          return;
+        }
+        answerEl.className = '';
+        answerEl.textContent = data.answer;
+        if (data.sources && data.sources.length) {
+          for (const s of data.sources) {
+            const li = document.createElement('li');
+            const a = document.createElement('a');
+            a.href = s.url;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            a.textContent = s.title;
+            li.appendChild(a);
+            sourcesList.appendChild(li);
+          }
+          sourcesBlock.style.display = 'block';
+        }
+      } catch (err) {
+        answerEl.className = 'error';
+        answerEl.textContent = 'Error: ' + err.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
