@@ -1,0 +1,37 @@
+{
+  "client_info": {
+    "redirect_uris": [
+      "http://localhost:8765/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "response_types": [
+      "code"
+    ],
+    "scope": null,
+    "client_name": "confluence-qa-agent",
+    "client_uri": null,
+    "logo_uri": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null,
+    "client_id": "FXny1j3DDIyjgV7b",
+    "client_secret": null,
+    "client_id_issued_at": 1780054795,
+    "client_secret_expires_at": null
+  },
+  "tokens": {
+    "access_token": "712020-f6e34cfc-e4e2-46a6-8385-a7cfa03d5552:hswjRWcexnkvP950:7EZ9ItB4PtCR-bfkxBQOJaQUkv9ml_jA",
+    "token_type": "Bearer",
+    "expires_in": 28320,
+    "scope": "",
+    "refresh_token": "712020-f6e34cfc-e4e2-46a6-8385-a7cfa03d5552:hswjRWcexnkvP950:TRH1meUUfvFMO77It30y4WherALQZkc9"
+  }
+}

@@ -29,7 +29,7 @@ Strategy:
 
 Then answer:
 - Ground your answer only in content the tools returned.
-- Be concise. End with a "Sources used:" line listing the page titles.
+- Be concise.
 - If you couldn't find relevant content after a reasonable search, reply exactly: "I couldn't find an answer in the available Confluence content."
 - Don't invent information that wasn't returned by the tools.
 """

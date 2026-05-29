@@ -6,73 +6,86 @@
   <style>
     body { font-family: -apple-system, system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #222; }
     h1 { font-size: 1.4rem; }
+    .backend-toggle { display: flex; gap: 1rem; margin-bottom: 0.8rem; font-size: 0.95rem; }
+    .backend-toggle label { cursor: pointer; }
     textarea { width: 100%; height: 80px; padding: 0.6rem; font-size: 1rem; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; }
     button { margin-top: 0.5rem; padding: 0.5rem 1.2rem; font-size: 1rem; background: #0052cc; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
     button:disabled { background: #999; cursor: wait; }
+    .tag { display: inline-block; font-size: 0.75rem; padding: 0.15rem 0.5rem; border-radius: 3px; margin-right: 0.5rem; vertical-align: middle; }
+    .tag-rest { background: #e3fcef; color: #006644; }
+    .tag-mcp { background: #deebff; color: #0747a6; }
+    .meta { color: #666; font-size: 0.85rem; margin-top: 0.5rem; }
     #answer { white-space: pre-wrap; margin-top: 1.5rem; padding: 1rem; background: #f4f5f7; border-radius: 4px; min-height: 1rem; }
-    .sources { margin-top: 1rem; }
-    .sources h3 { font-size: 0.95rem; margin-bottom: 0.3rem; }
-    .sources ul { margin: 0; padding-left: 1.2rem; }
     .error { color: #b00; }
     .muted { color: #666; font-style: italic; }
   </style>
 </head>
 <body>
   <h1>Ask the Confluence workspace</h1>
+
+  <div class="backend-toggle">
+    <label><input type="radio" name="backend" value="rest" checked> REST (custom tools)</label>
+    <label><input type="radio" name="backend" value="mcp"> MCP (official Atlassian server)</label>
+  </div>
+
   <form id="form">
     <textarea id="question" placeholder="What's our on-call rotation policy?"></textarea>
     <button type="submit" id="submit">Ask</button>
   </form>
+
   <div id="answer" class="muted">Your answer will appear here.</div>
-  <div class="sources" id="sources-block" style="display:none">
-    <h3>Sources</h3>
-    <ul id="sources"></ul>
-  </div>
+  <div class="meta" id="meta"></div>
 
   <script>
     const form = document.getElementById('form');
     const button = document.getElementById('submit');
+    const questionEl = document.getElementById('question');
     const answerEl = document.getElementById('answer');
-    const sourcesBlock = document.getElementById('sources-block');
-    const sourcesList = document.getElementById('sources');
+    const metaEl = document.getElementById('meta');
+
+    function getBackend() {
+      const checked = document.querySelector('input[name="backend"]:checked');
+      return checked ? checked.value : 'rest';
+    }
+
+    questionEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const question = document.getElementById('question').value.trim();
+      const question = questionEl.value.trim();
       if (!question) return;
+      const backend = getBackend();
 
       button.disabled = true;
       answerEl.className = 'muted';
       answerEl.textContent = 'Thinking…';
-      sourcesBlock.style.display = 'none';
-      sourcesList.innerHTML = '';
+      metaEl.textContent = '';
 
       try {
         const resp = await fetch('/ask', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question }),
+          body: JSON.stringify({ question, backend }),
         });
         const data = await resp.json();
+        const tagClass = data.backend === 'mcp' ? 'tag tag-mcp' : 'tag tag-rest';
+        const tagText = data.backend === 'mcp' ? 'MCP' : 'REST';
+
         if (!resp.ok) {
           answerEl.className = 'error';
-          answerEl.textContent = 'Error: ' + (data.error || resp.statusText);
+          answerEl.innerHTML = `<span class="${tagClass}">${tagText}</span> Error: ${data.error || resp.statusText}`;
           return;
         }
+
         answerEl.className = '';
-        answerEl.textContent = data.answer;
-        if (data.sources && data.sources.length) {
-          for (const s of data.sources) {
-            const li = document.createElement('li');
-            const a = document.createElement('a');
-            a.href = s.url;
-            a.target = '_blank';
-            a.rel = 'noopener';
-            a.textContent = s.title;
-            li.appendChild(a);
-            sourcesList.appendChild(li);
-          }
-          sourcesBlock.style.display = 'block';
+        answerEl.innerHTML = `<span class="${tagClass}">${tagText}</span>` + escapeHtml(data.answer);
+        if (typeof data.elapsed_ms === 'number') {
+          metaEl.textContent = `Backend: ${data.backend} • ${data.elapsed_ms} ms`;
         }
       } catch (err) {
         answerEl.className = 'error';
@@ -81,6 +94,12 @@
         button.disabled = false;
       }
     });
+
+    function escapeHtml(s) {
+      return (s || '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
   </script>
 </body>
 </html>
