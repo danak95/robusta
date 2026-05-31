@@ -51,6 +51,7 @@ The MCP backend needs no additional setup — picking the MCP radio button on th
 - [requirements.txt](requirements.txt) — Python deps.
 - `.env` — App env vars.
 - `.mcp_oauth.json` — auto-generated OAuth client + token cache for the MCP backend.
+- `.mcp_cache.json` — auto-generated cache of the Atlassian cloudId (avoids re-fetching on every question). Safe to delete to force a refresh.
 
 ## Limitations
 

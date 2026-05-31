@@ -16,8 +16,10 @@ runs are silent.
 """
 
 import asyncio
+import json
 import logging
 import re
+from pathlib import Path
 
 import anthropic
 from mcp import ClientSession
@@ -30,21 +32,28 @@ MODEL = "claude-sonnet-4-6"
 MCP_SERVER_URL = "https://mcp.atlassian.com/v1/mcp"
 MAX_ITERATIONS = 8
 
-SYSTEM_PROMPT = """You are a Q&A assistant for a Confluence workspace, using the official Atlassian MCP server.
+# Resolved once and persisted to disk so we don't burn a tool call on every
+# question (and we don't re-resolve after each Flask restart). The file is
+# safe to delete to force a refetch.
+_CLOUD_ID_CACHE = Path(__file__).resolve().parent / ".mcp_cache.json"
+_CLOUD_ID: str | None = None
+
+SYSTEM_PROMPT_TEMPLATE = """You are a Q&A assistant for a Confluence workspace, using the official Atlassian MCP server.
+
+The user's Atlassian `cloudId` is: {cloud_id}
 
 The MCP server exposes 39 tools across Confluence, Jira, Compass, and a few others. For this Q&A task, you MUST use these tools in this order:
 
-Step 1: ALWAYS call `getAccessibleAtlassianResources` first to obtain the user's `cloudId`. Most Confluence/Jira tools require it as a parameter; without it, calls fail.
+Step 1: To find Confluence pages, use `searchConfluenceUsingCql` with the `cloudId` above and a `cql` parameter like `text ~ "keyword"` or `title ~ "keyword"`. Do NOT use the generic `search` tool — it federates across many products and is rarely what you want here.
 
-Step 2: To find Confluence pages, use `searchConfluenceUsingCql` with `cloudId` and a `cql` parameter like `text ~ "keyword"` or `title ~ "keyword"`. Do NOT use the generic `search` tool — it federates across many products and is rarely what you want here.
+Step 2: If `searchConfluenceUsingCql` returns nothing, fall back to listing all pages: `getConfluenceSpaces(cloudId)` to find the space id, then `getPagesInConfluenceSpace(cloudId, spaceId)` to list pages. Pick a candidate by title.
 
-Step 3: If `searchConfluenceUsingCql` returns nothing, fall back to listing all pages: `getConfluenceSpaces(cloudId)` to find the space id, then `getPagesInConfluenceSpace(cloudId, spaceId)` to list pages. Pick a candidate by title.
+Step 3: Read the candidate page's full content with `getConfluencePage(cloudId, pageId)`.
 
-Step 4: Read the candidate page's full content with `getConfluencePage(cloudId, pageId)`.
-
-Step 5: Answer the user's question, grounded only in content the tools returned. Be concise.
+Step 4: Answer the user's question, grounded only in content the tools returned. Be concise.
 
 Rules:
+- Do NOT call `getAccessibleAtlassianResources` — the cloudId is already provided above.
 - Do NOT call write tools (create*, update*, edit*, transition*, add*, lookup*).
 - Do NOT use Jira tools unless the question is explicitly about Jira.
 - If after a real search effort you couldn't find relevant content, reply EXACTLY this literal string and nothing else: "I couldn't find an answer in the available Confluence content."
@@ -83,6 +92,34 @@ def _mcp_result_to_text(mcp_result) -> str:
     return out.strip()
 
 
+async def _resolve_cloud_id(mcp: ClientSession) -> str:
+    """Fetch cloudId once via the MCP tool, cache to disk + module."""
+    global _CLOUD_ID
+    if _CLOUD_ID is not None:
+        return _CLOUD_ID
+    if _CLOUD_ID_CACHE.exists():
+        try:
+            cached = json.loads(_CLOUD_ID_CACHE.read_text()).get("cloud_id")
+            if cached:
+                _CLOUD_ID = cached
+                log.info("Loaded cloudId from %s", _CLOUD_ID_CACHE.name)
+                return _CLOUD_ID
+        except Exception:
+            log.exception("failed to read %s; refetching", _CLOUD_ID_CACHE)
+    log.info("Resolving cloudId via getAccessibleAtlassianResources (one-time)")
+    result = await mcp.call_tool("getAccessibleAtlassianResources", {})
+    text = _mcp_result_to_text(result)
+    if getattr(result, "isError", False):
+        raise RuntimeError(f"getAccessibleAtlassianResources failed: {text}")
+    data = json.loads(text)
+    if not data:
+        raise RuntimeError("No accessible Atlassian resources returned")
+    _CLOUD_ID = data[0]["id"]
+    _CLOUD_ID_CACHE.write_text(json.dumps({"cloud_id": _CLOUD_ID}, indent=2))
+    log.info("Cached cloudId=%s to %s", _CLOUD_ID, _CLOUD_ID_CACHE.name)
+    return _CLOUD_ID
+
+
 async def _answer_async(question: str) -> tuple[str, list[Page]]:
     sources: list[Page] = []
     seen_keys: set[str] = set()
@@ -91,6 +128,9 @@ async def _answer_async(question: str) -> tuple[str, list[Page]]:
     async with streamablehttp_client(MCP_SERVER_URL, auth=auth) as (read, write, _):
         async with ClientSession(read, write) as mcp:
             await mcp.initialize()
+
+            cloud_id = await _resolve_cloud_id(mcp)
+            system_prompt = SYSTEM_PROMPT_TEMPLATE.format(cloud_id=cloud_id)
 
             tool_list = await mcp.list_tools()
             log.info("MCP server exposed %d tools:", len(tool_list.tools))
@@ -114,7 +154,7 @@ async def _answer_async(question: str) -> tuple[str, list[Page]]:
                 response = await client.messages.create(
                     model=MODEL,
                     max_tokens=4096,
-                    system=SYSTEM_PROMPT,
+                    system=system_prompt,
                     tools=tools_dict,
                     messages=messages,
                 )

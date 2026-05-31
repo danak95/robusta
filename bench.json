@@ -1,0 +1,149 @@
+[
+  {
+    "backend": "rest",
+    "question": "What color is the dog?",
+    "elapsed_ms": 9042,
+    "input_tokens": 5479,
+    "output_tokens": 194,
+    "llm_round_trips": 4,
+    "tool_calls": [
+      "search_confluence",
+      "browse_page_titles",
+      "read_page"
+    ],
+    "page_titles": [
+      "Dog"
+    ],
+    "answer": "The dog is **white with brown dots on its back**, according to the \"Dog\" page in the Confluence workspace.",
+    "error": null
+  },
+  {
+    "backend": "mcp",
+    "question": "What color is the dog?",
+    "elapsed_ms": 7965,
+    "input_tokens": 18579,
+    "output_tokens": 145,
+    "llm_round_trips": 2,
+    "tool_calls": [
+      "searchConfluenceUsingCql"
+    ],
+    "page_titles": [
+      "[searchConfluenceUsingCql] cloudId=42e8e5c7-f300-4add-939d-dd721c826b93, cql=text ~ \"dog\""
+    ],
+    "answer": "Based on the Confluence page titled **\"Dog\"**, the dog is **white with brown dots on its back**.",
+    "error": null
+  },
+  {
+    "backend": "rest",
+    "question": "What color is the cat?",
+    "elapsed_ms": 7935,
+    "input_tokens": 4258,
+    "output_tokens": 189,
+    "llm_round_trips": 3,
+    "tool_calls": [
+      "search_confluence",
+      "browse_page_titles",
+      "read_page"
+    ],
+    "page_titles": [
+      "Cat"
+    ],
+    "answer": "The cat is **black** with a white collar, according to the Cat page in the Confluence workspace.",
+    "error": null
+  },
+  {
+    "backend": "mcp",
+    "question": "What color is the cat?",
+    "elapsed_ms": 6775,
+    "input_tokens": 18594,
+    "output_tokens": 145,
+    "llm_round_trips": 2,
+    "tool_calls": [
+      "searchConfluenceUsingCql"
+    ],
+    "page_titles": [
+      "[searchConfluenceUsingCql] cloudId=42e8e5c7-f300-4add-939d-dd721c826b93, cql=text ~ \"cat\" AND type = page"
+    ],
+    "answer": "Based on the Confluence page titled **\"Cat\"**, the cat is **black with a white collar**.",
+    "error": null
+  },
+  {
+    "backend": "rest",
+    "question": "What animals are documented in this workspace and what do they look like?",
+    "elapsed_ms": 8176,
+    "input_tokens": 4252,
+    "output_tokens": 247,
+    "llm_round_trips": 3,
+    "tool_calls": [
+      "browse_page_titles",
+      "read_page",
+      "read_page"
+    ],
+    "page_titles": [
+      "Dog",
+      "Cat"
+    ],
+    "answer": "There are **two animals** documented in this workspace:\n\n1. \ud83d\udc36 **Dog** \u2014 White with brown dots on its back.\n2. \ud83d\udc31 **Cat** \u2014 Black with a white collar.",
+    "error": null
+  },
+  {
+    "backend": "mcp",
+    "question": "What animals are documented in this workspace and what do they look like?",
+    "elapsed_ms": 18050,
+    "input_tokens": 42480,
+    "output_tokens": 663,
+    "llm_round_trips": 4,
+    "tool_calls": [
+      "searchConfluenceUsingCql",
+      "searchConfluenceUsingCql",
+      "searchConfluenceUsingCql",
+      "getConfluencePage",
+      "getConfluencePage"
+    ],
+    "page_titles": [
+      "[searchConfluenceUsingCql] cloudId=42e8e5c7-f300-4add-939d-dd721c826b93, cql=text ~ \"animal\" OR text ~ \"animals\"",
+      "[searchConfluenceUsingCql] cloudId=42e8e5c7-f300-4add-939d-dd721c826b93, cql=text ~ \"dog\" OR text ~ \"cat\" OR text ~ \"bird\" OR text ~ \"fis\u2026",
+      "[searchConfluenceUsingCql] cloudId=42e8e5c7-f300-4add-939d-dd721c826b93, cql=text ~ \"species\" OR text ~ \"mammal\" OR text ~ \"reptile\" OR t\u2026",
+      "[getConfluencePage] cloudId=42e8e5c7-f300-4add-939d-dd721c826b93, pageId=524289, contentFormat=markdown",
+      "[getConfluencePage] cloudId=42e8e5c7-f300-4add-939d-dd721c826b93, pageId=425985, contentFormat=markdown"
+    ],
+    "answer": "Here are the two animals documented in this Confluence workspace:\n\n| Animal | Appearance |\n|--------|------------|\n| \ud83d\udc31 **Cat** | Black with a white collar |\n| \ud83d\udc36 **Dog** | White with brown dots on its back |\n\nEach animal has its own dedicated page in the workspace.",
+    "error": null
+  },
+  {
+    "backend": "rest",
+    "question": "What templates are available in this workspace?",
+    "elapsed_ms": 9291,
+    "input_tokens": 3431,
+    "output_tokens": 342,
+    "llm_round_trips": 2,
+    "tool_calls": [
+      "browse_page_titles",
+      "search_confluence"
+    ],
+    "page_titles": [
+      "Template - Weekly status report",
+      "Template - Meeting notes",
+      "Template - Project plan",
+      "My first space"
+    ],
+    "answer": "There are **3 templates** available in this workspace:\n\n1. **Template - Project plan** (id: 164147)\n   A structured template for planning projects, including sections for Driver/Approver/Contributors, Objective, Due date, Key outcomes, Status, Problem statement, Scope (must-have, nice-to-have, out of scope), Timeline, and Milestones & deadlines.\n\n2. **Template - Meeting notes** (id: 164160)\n   A meeting-focused template covering Date, Participants, Goals, Brainstorm area, Discussion topics (with time, topic, presenter, and notes), Action items, Decisions, and Related info.\n\n3. **Template - Weekly status report** (id: 164173)\n   A weekly recurring template with sections for Wins, Needs input, Focus areas for the next week, Notes/reflections, and Important Links.\n\nAll three are housed within the **\"My first space\"** space. Let me know if you'd like more details on any of them!",
+    "error": null
+  },
+  {
+    "backend": "mcp",
+    "question": "What templates are available in this workspace?",
+    "elapsed_ms": 11503,
+    "input_tokens": 21050,
+    "output_tokens": 384,
+    "llm_round_trips": 2,
+    "tool_calls": [
+      "searchConfluenceUsingCql"
+    ],
+    "page_titles": [
+      "[searchConfluenceUsingCql] cloudId=42e8e5c7-f300-4add-939d-dd721c826b93, cql=title ~ \"template\" AND type = page, limit=50"
+    ],
+    "answer": "Here are the **3 templates** available in this workspace, all located in the **\"My first space\"** space:\n\n| # | Template Name | Key Contents |\n|---|---------------|--------------|\n| 1 | \ud83d\udcc4 **Template - Weekly Status Report** | Sections for Win, Needs Input, Focus, Notes, and Important Links (repeatable per week) |\n| 2 | \ud83d\udcc4 **Template - Meeting Notes** | Date, Participants, Goals, Brainstorm, Discussion Topics (with time/topic/presenter/notes table), Action Items, Decisions, and Related Info |\n| 3 | \ud83d\udcc4 **Template - Project Plan** | Driver/Approver/Contributors/Informed, Objective, Due Date, Key Outcomes, Status, Problem Statement, Scope (must-have/nice-to-have/not in scope), Timeline, Milestones & Deadlines, and Related Links |\n\nAll three templates were created by **Dana Fichman** on **May 27, 2026**. Would you like more details about any specific template?",
+    "error": null
+  }
+]

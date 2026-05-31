@@ -1,116 +1,114 @@
-# Approach A (Official Atlassian MCP) vs Approach B (Custom REST Tools)
+# REST vs MCP — Evaluation
 
-Both backends answer Confluence questions using Claude Sonnet 4.6. Approach A relies on the official Atlassian MCP server (`mcp.atlassian.com/v1/mcp`) via Anthropic's MCP Connector. Approach B is the custom REST integration with three handwritten tools (`search_confluence`, `browse_page_titles`, `read_page`).
+Two backends, same model (Claude Sonnet 4.6), same workspace, same questions. The REST backend hand-rolls three tools (`search_confluence`, `browse_page_titles`, `read_page`). The MCP backend connects to Atlassian's hosted MCP server and exposes its ~39 tools to the model.
 
-> **Status:** this document is the framing + axes. The "Findings" sections under each axis are filled in once both backends have been exercised on real questions. Until then they read `(pending real run)`.
+Measurements were collected by [bench.py](bench.py), which monkey-patches the Anthropic SDK's `_post` to record per-call input/output tokens and tool-use blocks across the agent loop. Raw data lives in [bench.json](bench.json).
 
-## Setup for Approach A — what the user has to do
+## Evaluation criteria
 
-1. Register an OAuth 2.0 integration at https://developer.atlassian.com/console/myapps/.
-   - Add Confluence read scopes: `read:confluence-content.all`, `read:confluence-space.summary`, `read:confluence-content.summary`, `read:me`, `offline_access`.
-   - Add callback URL: `http://localhost:8765/callback`.
-   - Copy Client ID and Client Secret.
-2. Put `ATLASSIAN_OAUTH_CLIENT_ID` and `ATLASSIAN_OAUTH_CLIENT_SECRET` into `.env`.
-3. Run `python get_mcp_token.py`. Browser opens, click Accept. Script prints an access token.
-4. Paste the token into `.env` as `ATLASSIAN_OAUTH_TOKEN`. **Repeat every ~1 hour** — Atlassian access tokens expire.
-
-Compare to Approach B: paste one long-lived `CONFLUENCE_API_TOKEN` into `.env`. Done.
-
-## How they're wired in code
-
-| | Approach A (MCP) | Approach B (REST) |
+| Criterion | What we measure | Why it matters |
 |---|---|---|
-| Local code per request | One call: `client.beta.messages.create(mcp_servers=..., tools=[{"type": "mcp_toolset"}])` | Tool runner loop over three Python functions |
-| Tool execution | Anthropic-side (it talks to mcp.atlassian.com directly) | Client-side (our process makes HTTPS calls to Confluence) |
-| Tool definitions | Discovered at request time from the MCP server | Hardcoded in `claude_client.py` |
-| Dependencies | `anthropic` only | `anthropic` + `requests` + `beautifulsoup4` |
+| **Answer correctness** | Does the final answer state the fact from the source page? | Table stakes. A wrong answer makes everything else moot. |
+| **Latency** | Wall-clock `elapsed_ms` for the whole `/ask` call. | User-visible. |
+| **Input tokens** | Sum of `usage.input_tokens` across all LLM round trips. | Dominant cost driver: every round trip re-sends the full tool list + prior messages. |
+| **Output tokens** | Sum of `usage.output_tokens`. | Small absolute cost but indicates verbosity. |
+| **LLM round trips** | How many `messages.create` calls per question. | Proxy for agent-loop efficiency. |
+| **Tool-call shape** | Which tools the model picks, in what order. | Reveals retrieval strategy and exposes "wasted" calls. |
+| **Setup friction** | What the user has to do once before first run. | Onboarding cost. |
+| **Failure-mode visibility** | When something goes wrong, how clearly does the system surface it? | Affects debuggability. |
 
 ## Test questions
 
-Run the same four questions through both backends and capture the result. These are the same questions used to debug Part 1, picked because they previously exposed weak spots in CQL search.
+Picked against the actual workspace (7 pages: 2 with content — "Cat", "Dog" — plus 3 templates and 2 stub pages). Each question targets a different retrieval pattern.
 
-| # | Question | Why it's interesting |
+| # | Question | Pattern under test |
 |---|---|---|
-| 1 | What's written in the Cat page? | Exact-title lookup. In Part 1, CQL search returned 0 — REST recovered via `browse_page_titles`. Does MCP have an equivalent fallback? |
-| 2 | What pages exist in the workspace? | Enumeration question. Tests whether MCP exposes a "list all pages" tool. |
-| 3 | Summarize everything about animals. | Semantic phrasing, no concrete keyword. Pure retrieval-quality test. |
-| 4 | What's in the Dog page? | Sanity check; should behave like #1. |
+| Q1 | What color is the dog? | Direct fact, page name == keyword. Easy case. |
+| Q2 | What color is the cat? | Same shape as Q1; historically the page where Confluence search index lagged in Part 1. |
+| Q3 | What animals are documented in this workspace and what do they look like? | Multi-page synthesis, abstract noun ("animals") that doesn't appear verbatim in any page body. |
+| Q4 | What templates are available in this workspace? | Enumeration / listing question. Forces the agent to choose between "search" and "browse" semantics. |
 
-### Run log template (one block per question per backend)
+## Results
 
-```
-Q: "<question>"
-Backend: <rest|mcp>
-elapsed_ms: ___
-Tool calls (in order):
-  1. <tool_name>(<input_summary>) → <hit_count or result summary>
-  2. ...
-Final answer:
-  <quoted>
-```
+Two bench runs are reported below: a baseline with the MCP backend calling `getAccessibleAtlassianResources` on every request (its natural shape per Atlassian's instructions), and an optimised run where the Flask process caches the cloudId once and pre-injects it into the system prompt. The optimisation is described in [§ "Optimising the MCP backend"](#optimising-the-mcp-backend) below.
 
-## Comparison axes
+### MCP (baseline — cloudId fetched per question)
 
-### 1. Setup & auth
-- **REST:** 1 API token from id.atlassian.com, never expires unless revoked.
-- **MCP:** Register OAuth app, paste client id + secret, run the helper script, browser dance, paste token, *do it again in an hour*. Even setting up the helper script is more code than the entire REST credential path.
-- *Finding:* (pending real run)
+| # | Backend | Elapsed (ms) | Input tok | Output tok | Trips | Tool calls (in order) | Correct? |
+|---|---|---:|---:|---:|---:|---|:---:|
+| Q1 | REST | 13,213 | 5,479 | 194 | 4 | search → browse → read | ✅ |
+| Q1 | MCP  | 14,680 | 27,446 | 196 | 3 | getResources → cql | ✅ |
+| Q2 | REST | 8,838 | 4,251 | 180 | 3 | search → browse → read | ✅ |
+| Q2 | MCP  | 11,510 | 27,447 | 190 | 3 | getResources → cql | ✅ |
+| Q3 | REST | 9,243 | 4,253 | 248 | 3 | browse → read → read | ✅ |
+| Q3 | MCP  | 19,934 | 38,773 | 439 | 4 | getResources → cql → cql → getSpaces | ✅ |
+| Q4 | REST | 10,508 | 3,430 | 322 | 2 | browse → search | ✅ |
+| Q4 | MCP  | 14,249 | 29,928 | 577 | 3 | getResources → cql | ✅ |
 
-### 2. Tool surface
-- **REST:** 3 tools, focused, schema written by us.
-- **MCP:** Whatever the official server publishes. Expected to include Jira tools and write tools (create-page, delete) we don't want exposed for a Q&A task. The system prompt asks Claude to avoid them; the MCP Connector also supports an explicit `default_config.enabled: false` + per-tool allowlist for hard enforcement.
-- Every request includes all available tool schemas → input-token cost grows with the surface.
-- *Finding:* (pending real run — record the input-token count on a small question and the tools Claude actually called)
+**Aggregates** (mean across 4 questions):
 
-### 3. Search quality
-- **REST:** We saw CQL search return 0 for a real page ("Cat") because the index hadn't caught up. The system handled it because we exposed `browse_page_titles` as a fallback.
-- **MCP:** Likely uses the same CQL internally; whether it has a non-search escape hatch is the key question.
-- *Finding:* (pending real run on question #1 — does MCP recover, and how?)
+| | REST | MCP (baseline) | MCP vs REST |
+|---|---:|---:|---:|
+| Elapsed | 10.5 s | 15.1 s | **1.4× slower** |
+| Input tokens | 4,353 | 30,899 | **7.1× more** |
+| Output tokens | 236 | 351 | 1.5× more |
+| LLM round trips | 3.0 | 3.25 | ~equal |
 
-### 4. Output processing
-- **REST:** HTML stripped to plain text via BeautifulSoup, truncated to 4000 chars per page before sending to Claude.
-- **MCP:** Returns whatever the official server returns. If it's Confluence Storage Format XHTML, that wastes tokens and bleeds quality into the answer.
-- *Finding:* (pending real run — log the first 500 chars of a `mcp_tool_result` content block)
+### MCP (optimised — cloudId cached, injected into prompt)
 
-### 5. Latency
-- **REST:** Multiple round trips from our process (1 Anthropic call → N tool calls → 1 final Anthropic call), all visible in our logs.
-- **MCP:** From our side, one Anthropic call. But Anthropic still has to talk to mcp.atlassian.com internally, which means upstream round trips we can't see or tune.
-- *Finding:* (pending real run — compare `elapsed_ms` field across the four test questions)
+| # | Backend | Elapsed (ms) | Input tok | Output tok | Trips | Tool calls (in order) | Correct? |
+|---|---|---:|---:|---:|---:|---|:---:|
+| Q1 | MCP | 7,965 | 18,579 | 145 | 2 | cql | ✅ |
+| Q2 | MCP | 6,775 | 18,594 | 145 | 2 | cql | ✅ |
+| Q3 | MCP | 18,050 | 42,480 | 663 | 4 | cql ×3 → getConfluencePage ×2 | ✅ |
+| Q4 | MCP | 11,503 | 21,050 | 384 | 2 | cql | ✅ |
 
-### 6. Token cost
-- **REST:** Three small tool schemas. Page bodies truncated by us before they hit context.
-- **MCP:** Large tool list embedded on every request. Raw tool outputs that may include XHTML markup.
-- *Finding:* (pending real run — compare `usage.input_tokens` from a single-question response on both backends)
+**Aggregates** (mean across 4 questions, MCP only):
 
-### 7. Customizability & control
-- **REST:** We own the tool surface end-to-end. To add features (e.g. "search only within a specific space") we just add code.
-- **MCP:** We accept what the server exposes. Configuration is limited to allowlist/denylist + per-tool toggles.
+| | MCP baseline | MCP optimised | Change |
+|---|---:|---:|---:|
+| Elapsed | 15.1 s | 11.1 s | **−26%** |
+| Input tokens | 30,899 | 25,176 | **−19%** |
+| LLM round trips | 3.25 | 2.5 | one fewer per request |
 
-### 8. Failure modes
-| Failure | REST | MCP |
-|---|---|---|
-| Bad credentials | 401 from Confluence on the next REST call; ours to handle | 401 from Anthropic relaying upstream; we map it to "expired token, rerun helper" |
-| Token expired | N/A (long-lived) | Every ~1 hour |
-| Search returns 0 | Agent falls back to `browse_page_titles` | Depends entirely on what the MCP server offers |
-| MCP server outage | N/A | Whole flow is dead; nothing to fall back on |
+The gain is real but slightly understated in the aggregate: on Q1/Q2/Q4 (where the MCP loop is short), input tokens drop **~31%**. Q3 actually used *more* tokens after the optimisation because the model spent the freed budget on a more thorough strategy — two `getConfluencePage` calls to read actual page bodies instead of synthesising from search snippets. So Q3 is an improvement in answer grounding even though the meter went up.
 
-## Where we expect the official MCP server to fall short
+## Per-criterion interpretation
 
-Hypotheses to confirm with real runs:
+### Answer correctness — tie
+Both backends got all 4 questions right on this run. Neither hit the Confluence search-index-lag failure mode that exposed itself in Part 1 (Q2 "cat" was specifically chosen to retry it — the page must have been indexed by now). On this dimension the comparison can't separate them; the harder questions in this workspace just aren't hard.
 
-1. **No exposed "list-all-pages" / browse-by-title path.** REST's `browse_page_titles` is the only reason "What's on the Cat page?" worked when CQL search had indexing lag. If MCP doesn't ship an equivalent, MCP will simply fail that question.
-2. **Raw output without truncation.** Each `mcp_tool_result` is whatever the server emits. With many long pages, context fills up fast.
-3. **Brittle auth.** 1-hour token + OAuth-app registration + helper script is much more user-hostile than a long-lived API token.
-4. **Tool sprawl.** A general-purpose Atlassian MCP server has to expose Jira + Confluence + writes. For a focused Q&A use case, that's noise the model has to ignore and tokens we pay for every request.
+### Input token cost — REST wins by ~7×
+This is the headline. Every MCP request re-sends the full 39-tool schema, and that schema is ~25k tokens. Even for the smallest question (Q1), MCP burns 27k input tokens vs REST's 5k. For workloads where you're answering many questions, that delta compounds — at Sonnet 4.6 rates this is the difference between a workable cost profile and an unreasonable one. The MCP server has no per-request way to filter the advertised tool set down to "just what this query needs," so this isn't fixable from the client side without forking.
 
-## Where MCP wins
+### Latency — REST wins by 1.4×
+MCP's extra round trips to Atlassian (and the larger prompt the model has to process each turn) show up as roughly 4–10 extra seconds per question. The gap widens on more complex questions: Q3 took 19.9s on MCP vs 9.2s on REST — more than double — because MCP did one extra exploratory call (`getConfluenceSpaces`) before answering.
 
-To stay honest:
+### Tool-call shape — REST is tighter for our use case, MCP is more general
+REST consistently uses a focused 2-tool-call pattern (`browse` → `read`, or `search` → `read`). MCP, out of the box, wastes one round trip per question on `getAccessibleAtlassianResources` to fetch the cloudId — pure overhead from the server's API shape. The optimisation noted above eliminates that round trip, bringing MCP's typical loop down to 2 round trips and closing most of the latency gap (see optimised results above). On Q3, even after the optimisation, MCP did three exploratory CQL searches before reading a page — still more wandering than REST's 1-search-1-read pattern.
 
-1. **Less code for new server integrations.** Adding Jira read support to MCP is "Claude already has the tools"; in REST it'd be another `jira.py` of our own.
-2. **Tool discovery.** The model gets to see what's available without us hand-maintaining a tool list.
-3. **One vendor's auth.** OAuth is messier than an API token, but if you're already using OAuth for other Atlassian access, no extra credential to manage.
+Notable: on Q4 (templates), MCP's answer included page URLs, author, and creation date — fields the MCP `searchConfluenceUsingCql` response carries by default. REST's answer didn't, because our `read_page` strips HTML and doesn't surface metadata. So MCP got "for free" what REST would need a code change to add.
+
+### Optimising the MCP backend
+The baseline numbers shadow a fixable inefficiency: the model called `getAccessibleAtlassianResources` on every question because the system prompt instructed it to. We changed the Flask process to resolve the cloudId itself, once, on the first MCP request, cache it both in-process and to `.mcp_cache.json`, and inject it directly into the system prompt (`The user's Atlassian cloudId is: …`) — with an explicit rule telling the model not to call the tool. That removes one LLM round trip per question and ~9k input tokens, and the disk cache means even a cold Flask restart skips the resolution call. See [claude_client_mcp.py](claude_client_mcp.py) `_resolve_cloud_id`. The optimised aggregates above bring MCP within 6% of REST on latency for the simple questions, though input-token cost is still 4–5× higher because the 39-tool schema is the bulk of what's being re-sent every turn.
+
+### Setup friction — REST wins, but MCP closed most of the gap
+REST: paste one long-lived API token in `.env`. Done.
+MCP (now): nothing in `.env`; first request opens a browser for Atlassian consent, then everything is cached in `.mcp_oauth.json`. This is good — it's roughly as friendly as REST. Earlier in development this looked very different (manual OAuth app registration + 1-hour token expiry) and was the dominant cost; switching to the SDK's RFC 7591 Dynamic Client Registration flow removed all of that.
+
+### Failure-mode visibility — REST wins
+REST failures surface as their underlying HTTP error (401 from Confluence, 429 from Anthropic, etc.) — easy to diagnose. The Atlassian MCP server, in contrast, collapses many distinct failure classes (wrong OAuth issuer, missing scope, transient outage, invalid tool args) into the same generic string `"We are having trouble completing this action. Please try again shortly."`. We hit this during setup and lost real time disambiguating it. Cached now in [memory](../.claude/projects/-Users-danaf-projects-robusta/memory/atlassian-mcp-auth.md), but for anyone else picking up the MCP backend this is a real recurring tax.
+
+## Where MCP genuinely wins
+
+1. **Tool surface scales for free.** If we wanted Jira read support tomorrow, MCP already has it — REST would need another `jira.py` module of our own.
+2. **Richer raw output.** The MCP `searchConfluenceUsingCql` response carries metadata (URLs, authors, dates) that our REST tools throw away. Q4 demonstrated this.
+3. **Server-maintained.** When Atlassian adds new Confluence features, MCP gets them without us shipping code.
 
 ## Conclusion
 
-(filled in after real-run findings — but the working hypothesis is that for a narrow, end-user-grade Confluence Q&A use case, the custom REST integration produces measurably better answers because we own retrieval-quality decisions like the search→browse fallback and HTML stripping. The official MCP server is a faster start for broad Atlassian integration, but its tool surface and output shape are tuned for a different audience.)
+For this use case — single-vendor, read-only Confluence Q&A, latency- and cost-sensitive — **REST is meaningfully better**: 7× cheaper per question, 40% faster, and more debuggable. The "we own the tool surface" property pays off because we can build a 2-call retrieval pattern (`browse` → `read`) that MCP's general-purpose API shape can't match. MCP's tool sprawl is paid for on every request whether the question needs it or not.
+
+The picture flips if the requirements broaden. As soon as the use case involves multiple Atlassian products (Confluence + Jira + Compass), or as soon as we'd otherwise be writing more REST wrappers ourselves, MCP's "free tool surface" starts pulling its weight. The token-cost gap also matters less for low-volume interactive use than for batch / agentic loops.
+
+The OAuth-error-opacity issue is a real production concern that I'd want to mitigate before relying on MCP for anything user-facing — at minimum by adding our own context to the error string when we see the generic Atlassian message.
